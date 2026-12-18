@@ -2,9 +2,11 @@
 
 ![Logo](./Misc/Pictures/ixigo-logo.png)
 
-Scripts that set up and run the CS2 dedicated server we use for our weekly game nights with friends.
+The CS2 dedicated server we use for our weekly game nights with friends.
 
-The server is a new Azure VM every Monday: an Azure pipeline creates it, a Jenkins job copies these scripts onto it, and they install CS2, Metamod, CounterStrikeSharp, our plugin and the IxiGo server helper. At the end of the night the pipeline deletes the VM. Everything is built from the `main` branch, so a change merged here reaches the server the next time the VM is created.
+From the game night of 2026-12-21 the server runs in Docker on a mini PC at home, always on, with CS2, Metamod, CounterStrikeSharp, our plugin and the IxiGo server helper in one container: see [How the game night runs](docs/live-setup.md) for the picture, and [`docker/`](docker/README.md) for the details.
+
+The scripts in `Scripts/` are the fallback: a new Azure VM, created by an Azure pipeline run by hand, that a Jenkins job sets up with these scripts and the pipeline deletes after the night. Until 2026-12-14 every game night ran this way.
 
 ## Related repositories
 
