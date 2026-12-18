@@ -62,6 +62,7 @@ The event names (`start_deploy_vm`, `start_configuring_vm`, `start_installing_cs
 | `docker/compose.yml`, `docker/compose.windows.yml` | Live | The `cs2` and `scheduler` services; the override for Docker Desktop on a Windows PC (install folder on a Windows drive) |
 | `docker/Set-ServerEnv.ps1`, `docker/.env.example` | Live | Writes the mini PC's `.env` over SSH, asking for each setting and copying the shared ones from `~/ixigo/.env`; the list of settings |
 | `docker/README.md` | Docs | How the Docker server works and how to run it |
+| `docs/live-setup.md` | Docs | The live setup in simple words and Mermaid diagrams: what runs where on the mini PC, who talks to whom, a Monday step by step, how each part is updated, the fallback. Keep it in step when the setup changes |
 | `README.md`, `Misc/Pictures/ixigo-logo.png` | Docs | Public overview of the CS2 setup |
 
 Before October 2024 the addons were built on a PC and committed as `addons.zip` (scripts in `Scripts/CssSharp/`, removed in December 2026); the VM builds them now.
