@@ -4,7 +4,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working in this
 
 ## What this is
 
-`ixi_go` holds the scripts that turn a blank Ubuntu VM in Azure into the CS2 dedicated server for Marco's weekly game night with friends (Mondays). It is one piece of a larger personal project (IxiGo) spread over several repos, and nothing in here builds or deploys by itself: an Azure pipeline creates the VM, a Jenkins job copies these scripts onto it, and the scripts install and start CS2 plus the IxiGo pieces that must run beside the game server.
+`ixi_go` holds the CS2 dedicated server for Marco's weekly game night with friends (Mondays), in two forms. It is one piece of a larger personal project (IxiGo) spread over several repos.
+
+- **Live, from the game night of 2026-12-21: `docker/`**, a container on the mini PC at home that stays on all week, with server-helper inside it. See "The live server" below and `docker/README.md`.
+- **Fallback: `Scripts/jenkins/`**, the scripts that turn a blank Ubuntu VM in Azure into the server: an Azure pipeline creates the VM, a Jenkins job copies these scripts onto it, and the scripts install and start CS2 plus the IxiGo pieces that must run beside it. This was the only way until 2026-12-14; since 2026-12-18 the pipelines have no schedule and run only by hand, for a night the Docker server cannot host.
 
 This is a personal project: write docs, comments and commit messages in English.
 
@@ -14,7 +17,7 @@ This is a personal project: write docs, comments and commit messages in English.
 | --- | --- | --- | --- |
 | `ixi_go` (this repo) | `E:\Workspaces\Git\ixi_go` | `github.com/marcosolina/ixi_go`, branch `main` | What runs on the game server VM: provisioning, the boot script, the plugin build |
 | `csgo_util` | `E:\Workspaces\Git\csgo_util` | `github.com/marcosolina/csgo_util`, branch `main` | The IxiGo services (Spring Boot, React UI, demo parsers), the CS2 plugin `IxigoPlugin` and `IxigoServerHelper`. Its own `CLAUDE.md` is detailed: read it for anything about the services |
-| `pipelines` | `E:\Workspaces\Azure\pipelines` | private Azure DevOps repo, branch `main` | The Azure pipelines that create the VM before the game night and delete it after. Its `CLAUDE.md` holds the private notes |
+| `pipelines` | `E:\Workspaces\Azure\pipelines` | private Azure DevOps repo, branch `main` | The Azure pipelines that create the fallback VM and delete it after the night, by hand only. Its `CLAUDE.md` holds the private notes, including the live server's |
 | `csgo_props` | `E:\Workspaces\Git\csgo_props` | `github.com/marcosolina/csgo_props`, branch `main` | Runtime configuration of every service, served by the Config Server; server-helper's settings are in `ixigo-server-helper/` and `application-azure.yml` |
 | Jenkins job `IxiDeployVm` | not cloned | private backup (see the pipelines `CLAUDE.md`) | The glue between the pipeline and this repo (step 2 below). Jenkins runs in a container on the mini PC |
 
@@ -22,9 +25,19 @@ CS2 is the only game: CSGO can no longer be deployed, and its scripts were remov
 
 The map list of the UI's CS2 server page lives in csgo_util (`tools/maps/workshop-maps.json`, `add-map` skill), not in this repo.
 
-## Game night lifecycle
+## The live server: Docker on the mini PC
 
-Everything is rebuilt from scratch every week: a new VM, a fresh CS2 install, the plugin and server-helper built from csgo_util `main`, the scripts taken from this repo's `main`. A merge to `main` here or in csgo_util reaches the game server at the next VM creation; nothing is deployed in between. Times are UTC (Azure cron, no daylight saving adjustment).
+`docker/` runs on the mini PC (192.168.1.24) from a clone at `~/ixi_go`, compose project `cs2-server`, with `.env` written by `docker/Set-ServerEnv.ps1` from a Windows PC. `docker/README.md` has the details and the commands; in short:
+
+- **`cs2-server`** runs, at every start, what the VM's boot script did (step 4 below): it resets `event.txt`, starts server-helper (jar and Java runtime copied at build time from the image csgo_util's CI pushes to the private registry, `server-helper:latest`), sends `start_installing_csgo`, updates CS2 with SteamCMD (anonymous), installs the newest Metamod and CounterStrikeSharp plus IxigoPlugin (built in the image from csgo_util `main`), applies the game night settings, sends `start_csgo`, asks dem-manager to retry failed demos, and runs the server in the screen session `cs2`. The passwords go into a cfg file readable by the server user only, passed with `+exec`, never on the command line. server-helper uses the profiles `rasp,minipc`, listens on 8084 inside and registers in Eureka as `192.168.1.24:8089` (`SERVER_HELPER_PORT`); its DynDNS update points `ixigo.selfip.net` at home at every start. Old demos move to `replays-archive` at every start, since server-helper forgets what it uploaded when it restarts.
+- **`cs2-scheduler`** (profile `live`): Monday 17:30 Italian time `docker restart cs2-server` (the weekly CS2 update; the Discord bot announces the server on `start_csgo`), Tuesday 04:00 the `shutdown` event, so server-helper uploads the last Monday demos, the newest one included. The mini PC has no cron.
+- The router forwards only UDP 27015 (and 27020 for SourceTV if used). RCON (TCP 27015) and server-helper's port stay on the LAN: rcon-api on the same host is the only RCON client.
+- The weekly restart updates CS2, Metamod and CounterStrikeSharp, but not the image: a change to IxigoPlugin or server-helper in csgo_util, or to `docker/` here, reaches the server only with `git pull && docker compose up -d --build` in `~/ixi_go/docker`.
+- Never run the Azure fallback while this server runs: two server-helpers in Eureka and two DynDNS updaters. The pipelines `CLAUDE.md` has the fallback steps.
+
+## Azure VM lifecycle (fallback)
+
+Until 2026-12-14 every game night ran this way, on a schedule; now it runs only when someone starts the deploy pipeline by hand, after stopping the Docker server. Everything is rebuilt from scratch every time: a new VM, a fresh CS2 install, the plugin and server-helper built from csgo_util `main`, the scripts taken from this repo's `main`. A merge to `main` here or in csgo_util reaches the game server at the next VM creation; nothing is deployed in between. Times are UTC (Azure cron, no daylight saving adjustment).
 
 1. **Monday 16:30, Azure pipeline `deploy-cs2-vm`** (pipelines repo): sends the event `start_deploy_vm`, creates the VM (Ubuntu 22.04, admin user `marco`, OS disk grown to 120 GB), opens ports 27015, 27020, 27005, 51840 and 8084, then starts Jenkins `IxiDeployVm` with the VM's public IP and the secrets the scripts need. The Azure run ends there: it neither waits for Jenkins nor checks its answer. Resource names and the secrets' source are in the pipelines `CLAUDE.md`.
 2. **Jenkins `IxiDeployVm`** (about 4 minutes): checks out this repo's `main`, sends `start_configuring_vm`, replaces the `#{TOKEN}#` placeholders of `Scripts/jenkins/cs2.tokenised.sh` with `sed` and saves the result as `cs2.sh`. Then, over SSH as `marco@<ip>` with Jenkins' own key, one of the keys the pipeline installs: copies `cs2.sh` to `/tmp` and `startCs2ServerAzure.sh` plus `installMetaModAndPlugin.sh` to `~/`, strips CR from all three, adds sudoers lines so `marco` can run `shutdown` and `reboot` without a password, runs `sudo /tmp/cs2.sh`, and finally `sudo shutdown -r +1`.
@@ -45,6 +58,10 @@ The event names (`start_deploy_vm`, `start_configuring_vm`, `start_installing_cs
 | `Scripts/jenkins/installMetaModAndPlugin.sh` | Live | Metamod, CounterStrikeSharp and IxigoPlugin (step 5) |
 | `Scripts/jars/startHelper.sh` | Live | `start`, `stop`, `restart`, `status` of the server-helper jar with `nohup`; log `IxigoServerHelper.log` and pid file beside the jar in `~/cs2/jars` |
 | `Scripts/Windows/DownloadDemFiles.ps1` | Manual tool | Run on a Windows PC during a game night: `scp`s the demos from `marco@ixigo.selfip.net:/home/marco/cs2/game/csgo/replays` (the running VM, through DynDNS) into its own folder, then, after a Y/N prompt, uploads every `.dem` there to the **production** dem-manager and starts `parse/all`. csgo_util's `docker/test/` has an upload-only copy |
+| `docker/Dockerfile`, `docker/entrypoint.sh` | Live | The image (CS2 tools, IxigoPlugin build, server-helper copied from its image) and what runs at every start |
+| `docker/compose.yml`, `docker/compose.windows.yml` | Live | The `cs2` and `scheduler` services; the override for Docker Desktop on a Windows PC (install folder on a Windows drive) |
+| `docker/Set-ServerEnv.ps1`, `docker/.env.example` | Live | Writes the mini PC's `.env` over SSH, asking for each setting and copying the shared ones from `~/ixigo/.env`; the list of settings |
+| `docker/README.md` | Docs | How the Docker server works and how to run it |
 | `README.md`, `Misc/Pictures/ixigo-logo.png` | Docs | Public overview of the CS2 setup |
 
 Before October 2024 the addons were built on a PC and committed as `addons.zip` (scripts in `Scripts/CssSharp/`, removed in December 2026); the VM builds them now.
@@ -68,13 +85,15 @@ No test runs these scripts before a real VM does, so check the following wheneve
 
 ## Known issues
 
-- **RCON on CS2 is being brought back; some UI actions still speak CSGO.** Until 2026-12-18 the server started with `-usercon` but no `rcon_password`, so RCON refused every login and everything that works goes through server-helper's screen input. The server side now sets the password (above). The client side is csgo_util's iteration 17: IX-082, a spike against a real CS2 server, and IX-083, our own Java Source RCON client in rcon-api replacing Steam Condenser 1.3.9, whose login waits for two replies where CS2 probably sends one; the commands below build on it in iteration 18. In csgo_util, the UI's Players page still moves players with the CSGO SourceMod command `sm_move_players` through rcon-api, the RCON page's Game group offers `sm_list_players`, and the Discord bot keeps a CSGO balancing path (`balanceTheTeams`, called only from a commented-out block). Marco decided on 2026-12-18 to fix these for CS2 rather than remove them: csgo_util tickets IX-078 (the Players page moves with `ixigo_move` through server-helper), IX-079 (listing the players on CS2, with a way back for the answer) and IX-080 (balancing by who is really on the server, after IX-079), plus IX-081 (the Join us page's steps for a server with a password), in its `tracking/backlog.md`.
+- **RCON on CS2 is being brought back; some UI actions still speak CSGO.** Until 2026-12-18 the server started with `-usercon` but no `rcon_password`, so RCON refused every login and everything that works goes through server-helper's screen input. The server side now sets the password (above). The client side is csgo_util's iteration 11: IX-083, our own Java Source RCON client in rcon-api replacing Steam Condenser 1.3.9, whose login waits for two replies where CS2 sends one (measured on the Docker server, `docker/README.md`); the commands below build on it in iteration 18. From iteration 11 only rcon-api holds the password, as `IXIGO_RCON_PASSW` in the mini PC's `~/ixigo/.env`, which must equal the Docker server's `CS2_RCON_PASSWORD`. In csgo_util, the UI's Players page still moves players with the CSGO SourceMod command `sm_move_players` through rcon-api, the RCON page's Game group offers `sm_list_players`, and the Discord bot keeps a CSGO balancing path (`balanceTheTeams`, called only from a commented-out block). Marco decided on 2026-12-18 to fix these for CS2 rather than remove them: csgo_util tickets IX-078 (the Players page moves with `ixigo_move` through server-helper), IX-079 (listing the players on CS2, with a way back for the answer) and IX-080 (balancing by who is really on the server, after IX-079), plus IX-081 (the Join us page's steps for a server with a password), in its `tracking/backlog.md`.
 - **Metamod after a CS2 update mid-night.** The early exit when `addons` exists also skips the `gameinfo.gi` patch. If a crash reboot runs `app_update` and the update replaces `gameinfo.gi`, Metamod and the plugin stay off until the next VM. The first boot of a new VM is not affected.
 - **Server-helper as an image.** csgo_util's `docs/roadmap.md` proposes running the existing `server-helper` Docker image on the VM instead of building the jar with Maven here; open.
 
 ## Testing a change
 
-There is no test environment. `bash -n <script>` catches syntax errors. A full run means merging to `main` (the job only takes `main`), then queuing `deploy-cs2-vm` by hand and `delete-cs2-vm` afterwards (where and with which identity: the pipelines `CLAUDE.md`): the VM is billed, so never leave it running. Provisioning output is in the Jenkins build log of `IxiDeployVm`.
+The Docker server can be tried on any PC with Docker: `docker compose -f compose.yml -f compose.windows.yml up -d --build` in `docker/` on Windows, with a `.env` that has no server-helper settings and no `COMPOSE_PROFILES` (a second server-helper would register in Eureka beside the live one). On the mini PC a change is tried by pulling its branch in `~/ixi_go` and `docker compose up -d --build`, never on a Monday evening.
+
+For the Azure fallback there is no test environment. `bash -n <script>` catches syntax errors. A full run means merging to `main` (the job only takes `main`), then queuing `deploy-cs2-vm` by hand and `delete-cs2-vm` afterwards (where and with which identity: the pipelines `CLAUDE.md`): the VM is billed, so never leave it running. Provisioning output is in the Jenkins build log of `IxiDeployVm`.
 
 On a running VM (`ssh marco@ixigo.selfip.net` or the IP, with the keys installed by the pipeline): `screen -r cs2` attaches the server console (detach with Ctrl+A, then D; stopping the server reboots the VM), `~/screenlog.0` is the screen log, `~/cs2/jars/IxigoServerHelper.log` is server-helper's log.
 

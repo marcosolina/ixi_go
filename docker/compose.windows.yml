@@ -1,0 +1,10 @@
+# Override for Docker Desktop on a Windows PC (local tests next to csgo_util's local stack):
+#
+#   docker compose -f compose.yml -f compose.windows.yml up -d --build
+#
+# The CS2 install (about 71 GB) goes in a folder on a Windows drive instead of the named volume, since
+# Docker Desktop's own disk may not have room for it. CS2_INSTALL_FOLDER in .env sets the folder.
+services:
+  cs2:
+    volumes:
+      - ${CS2_INSTALL_FOLDER:-E:/ixigo-local/cs2-install}:/home/steam/cs2

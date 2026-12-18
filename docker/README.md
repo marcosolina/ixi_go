@@ -1,0 +1,81 @@
+# CS2 server in Docker
+
+The CS2 dedicated server of the game nights, running as a container on the mini PC at home (192.168.1.24) from 2026-12-21, instead of an Azure VM created every Monday. It stays on all the time and restarts every Monday afternoon to update CS2. server-helper runs inside the same container, as it did beside the game on the VM, so the IxiGo services see no difference: events, demo uploads, console commands from the UI and the Discord bot, team balancing and the DynDNS name `ixigo.selfip.net` all work as before.
+
+The Azure VM path (`Scripts/jenkins/`, the pipelines repo) stays as a manual fallback. The two must never run at the same time: they would share the DynDNS name, register two server-helpers in Eureka, and (with the same Game Server Login Token) clash at Steam. Stop this container first (`docker compose stop`), then run the deploy pipeline by hand.
+
+## How it works
+
+- `Dockerfile`: Ubuntu 22.04 with SteamCMD and `screen`, user `steam` (uid 1000). The game is not in the image.
+  - A first stage builds our `IxigoPlugin` with the .NET 8 SDK from the build context `plugin_src`: csgo_util's `plugins/IxigoPlugin` on GitHub (`main`) by default, or a local folder set in `IXIGO_PLUGIN_SOURCE`. Like the Azure VM, it tries the newest `CounterStrikeSharp.API` package and otherwise keeps the version the project pins: since 1.0.381 the package needs .NET 10, so today it builds on 1.0.228 (the build log says which), and that build loads fine in CounterStrikeSharp 1.0.381 (tested on 2026-12-18).
+  - server-helper's jar and its Java runtime are copied from the image csgo_util's CI pushes (`SERVER_HELPER_IMAGE`, by default `docker-registry.marco.selfip.net/ixigo/server-helper:latest`), so building needs a login to that registry, which the mini PC has.
+  - `libicu70`: the .NET runtime bundled with CounterStrikeSharp stops the whole server, not only the plugin, when ICU is missing.
+- `entrypoint.sh`, at every start, in the order of the VM's boot script:
+  1. moves the demos of past days from `game/csgo/replays` to `replays-archive` in the volume (server-helper remembers what it uploaded only until it restarts, and they were uploaded by then), and resets `event.txt`;
+  2. starts server-helper in the background when `.env` has the Config Server and Eureka addresses (restarted after 30 seconds if it stops; its output goes to the container's log with the prefix `[server-helper]`);
+  3. sends the event `start_installing_csgo`, installs or updates CS2 (app 730, anonymous login) into the volume `cs2-install`, installs the newest Metamod 2.0 and CounterStrikeSharp with its .NET runtime plus the plugin from the image (keeping the installed ones when a download fails), and adds Metamod's line to `gameinfo.gi` when a CS2 update removed it;
+  4. applies the game night settings (`mp_defuser_allocation 2`, `mp_free_armor 2`, `mp_maxrounds 15`, as on the VM) and writes the passwords (below);
+  5. sends `start_csgo` (on a Monday the Discord bot then announces the server) and asks dem-manager to retry the demos it failed to parse;
+  6. runs the server inside the `screen` session `cs2`, the console server-helper types into, with the console copied to the container's log.
+
+  Restarting the container therefore also updates CS2 and its add-ons. Events and calls go through the IxiGo gateway on the LAN (`IXIGO_GATEWAY_URL`); a failed call never stops the server.
+- Passwords: the entrypoint writes the join and RCON passwords into `game/csgo/cfg/ixigo_passwords.cfg`, readable by its owner only, and the command line only says `+exec ixigo_passwords.cfg`, because whatever is on the command line shows in every process listing and in CounterStrikeSharp's log, which prints the whole command line at start. The file is read once at start, so `rcon_password` is set only once (CS2 closes every RCON connection when it is set again). A password left empty is not set, an RCON password equal to the join password is refused, and so is a password holding a quote, a semicolon or a line break. The token is still on the command line, so the container's log masks it.
+- `compose.yml`:
+  - the service `cs2` (container `cs2-server`), restarted by Docker when it stops, with ports 27015/udp (game), 27015/tcp (RCON, LAN only), 27020/udp (SourceTV) and server-helper on `SERVER_HELPER_PORT` (8089 by default, since 8084 is taken on the mini PC; server-helper listens on 8084 inside and registers the published port in Eureka). It gets twice the CPU share of other containers, for when dem-manager parses demos during a match;
+  - the service `scheduler` (container `cs2-scheduler`, profile `live`, so only where `.env` has `COMPOSE_PROFILES=live`): BusyBox's crond with the Docker socket, running the weekly jobs on Italian time. Monday 17:30: `docker restart cs2-server` (the update, and the Discord bot's announcement). Tuesday 04:00: the `shutdown` event, after which server-helper uploads the last Monday demos, the newest one included (it skips the newest otherwise, as the server may still be writing it). The jobs' output is in `docker logs cs2-scheduler`.
+- `compose.windows.yml`: an override for Docker Desktop on a Windows PC, putting the install in a folder of a Windows drive (`CS2_INSTALL_FOLDER`, by default `E:/ixigo-local/cs2-install`) when Docker Desktop's own disk has no room. Leave server-helper's settings and `COMPOSE_PROFILES` out of that `.env`: a second server-helper would register in Eureka beside the live one.
+- `.env` (never committed): written by `Set-ServerEnv.ps1`, see below; `.env.example` lists every setting.
+
+The install takes about 71 GB in Docker's data folder (or the folder of `compose.windows.yml`).
+
+## Settings: Set-ServerEnv.ps1
+
+Run on a Windows PC with SSH access to the mini PC (key login), from this folder:
+
+```powershell
+.\Set-ServerEnv.ps1                 # mini PC 192.168.1.24, user marco, folder ~/ixi_go/docker
+.\Set-ServerEnv.ps1 -DryRun         # asks everything, shows the result with secrets hidden, writes nothing
+```
+
+It reads the current `.env` and the IxiGo stack's `~/ixigo/.env` over SSH, then asks for each setting: Enter keeps the value offered (the current one, else the one copied from the stack, else the default), a new value replaces it, `-` empties it. Secrets are typed hidden and never printed. You type only the Game Server Login Token and the join password; the RCON password, the Config Server and Eureka settings and the mini PC's address come from the stack's `.env`. The file is written through SSH's standard input, readable by its owner only, and the script offers to restart the server with it (`docker compose up -d`, which disconnects every player).
+
+The RCON password must be the one the IxiGo services log in with, from `~/ixigo/.env`: run the script again whenever that one changes.
+
+## Run it on the mini PC
+
+The first time:
+
+```bash
+git clone https://github.com/marcosolina/ixi_go.git ~/ixi_go
+# then, from a Windows PC: .\Set-ServerEnv.ps1 (answer y to start it), or on the mini PC:
+cd ~/ixi_go/docker && docker compose up -d --build     # the first start downloads CS2, several minutes
+```
+
+Every day use, in `~/ixi_go/docker`:
+
+```bash
+docker logs -f cs2-server                     # the console and server-helper
+docker exec -it cs2-server screen -r cs2      # type in the console; Ctrl+A then D to leave it running
+docker restart cs2-server                     # restart, which also updates CS2 and its add-ons
+docker logs cs2-scheduler                     # the weekly jobs
+docker compose stop                           # stop everything (stays stopped across reboots)
+git pull && docker compose up -d --build      # a new version of this folder, the plugin or server-helper
+```
+
+The weekly restart updates CS2, Metamod and CounterStrikeSharp, not the image: a change to the plugin or to server-helper in csgo_util reaches this server only with `docker compose up -d --build`.
+
+`docker exec cs2-server screen -S cs2 -p 0 -X stuff "css_plugins list^M"` lists the loaded plugins in the console.
+
+Players connect with `connect ixigo.selfip.net` (after `password <join password>`); from the LAN, `connect 192.168.1.24:27015`. On the router only UDP 27015 is forwarded to the mini PC (and UDP 27020 if anyone watches through SourceTV); never TCP 27015 (RCON) or server-helper's port.
+
+## What RCON does on CS2
+
+Measured on this container on 2026-12-18 (CS2 1.42.0.2) by the csgo_util session preparing rcon-api's new client: the login gets one packet only (no empty packet before it; a wrong password gets id -1, and about five wrong logins ban the address until a restart); every answer is one packet whatever its length (`cvarlist` about 360 KB); an empty terminator packet is answered once; a connection survives `changelevel`. Steam Condenser 1.3.9, rcon-api's library until now, waits for a second login packet and so cannot work on CS2.
+
+## History
+
+1. CS2 in the container, LAN only (2026-12-18).
+2. Metamod, CounterStrikeSharp and our `IxigoPlugin`: the plugin loads, writes the events, and `ixigo_move` sent over RCON moved a player (2026-12-18).
+3. server-helper inside the container: registered in Eureka, console commands from the gateway reach the game, the `shutdown` event uploads demos, DynDNS points `ixigo.selfip.net` at home (2026-12-18).
+4. The Game Server Login Token set (VAC secure, logged on to Steam) and UDP 27015 forwarded on the router (2026-12-18).
+5. Live from the game night of 2026-12-21, with the Azure schedules turned off.

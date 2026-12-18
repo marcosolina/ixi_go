@@ -1,3 +1,4 @@
 /.project
 *.dem
 /.vs
+docker/.env
