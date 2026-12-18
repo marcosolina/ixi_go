@@ -63,6 +63,8 @@ echo "export IXIGO_CONFIG_SERVER_URI=$IXIGO_CONFIG_SRV_URI" | tee -a /etc/profil
 echo "export IXIGO_CONFIG_SERVER_USER=$IXIGO_CFG_SRV_USER"  | tee -a /etc/profile
 echo "export IXIGO_CONFIG_SERVER_PASSW=$IXIGO_CFG_SRV_PW"   | tee -a /etc/profile
 echo "export IXIGO_CSGO_PASSW=$SERVER_PASSWORD"             | tee -a /etc/profile
+# Written without tee, so the value stays out of the Jenkins build log
+echo "export IXIGO_RCON_PASSW=$RCON_PASSWORD" >> /etc/profile
 
 echo "Retrieving external IP..."
 curl ipinfo.io/ip
