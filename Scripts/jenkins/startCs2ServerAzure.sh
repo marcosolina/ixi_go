@@ -34,14 +34,13 @@ ${HOMEDIR}/installMetaModAndPlugin.sh
 curl --location --request POST "https://marco.selfip.net/ixigoproxy/ixigo-event-dispatcher/eventsdispatcher/event" --header 'Content-Type: application/json' --data-raw "{\"event_name\": \"start_csgo\"}"
 curl --location --request POST 'https://marco.selfip.net/ixigoproxy/ixigo-dem-manager/demmanager/parse/failed'
 
-# Search and replace operation
-sed -i '/^mp_defuser_allocation/d' $SERVER_FILE
-sed -i '/^mp_free_armor/d' $SERVER_FILE
-sed -i '/^mp_maxrounds/d' $SERVER_FILE
-
-echo "mp_defuser_allocation 2" >> $SERVER_FILE
-echo "mp_free_armor 2" >> $SERVER_FILE
-echo "mp_maxrounds 15" >> $SERVER_FILE
+# Game night settings. Valve's file has no newline at its end, so a plain append glued the first
+# setting to its last line ("sv_sellback_enabled 1mp_defuser_allocation 2", which CS2 rejects, so
+# CTs got no free defuse kits): remove our settings wherever they are, glued copies included, end the
+# file with a newline, then append them.
+sed -i -E 's/(^|[^a-z_])(mp_defuser_allocation|mp_free_armor|mp_maxrounds)( .*)?$/\1/' $SERVER_FILE
+sed -i -e '$a\' $SERVER_FILE
+printf '%s\n' "mp_defuser_allocation 2" "mp_free_armor 2" "mp_maxrounds 15" >> $SERVER_FILE
 
 # Passwords: the SERVER_PASSWORD and RCON_PASSWORD secrets, written to
 # /etc/profile as IXIGO_CSGO_PASSW (join) and IXIGO_RCON_PASSW (RCON) at
