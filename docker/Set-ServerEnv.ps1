@@ -97,6 +97,8 @@ $settings = @(
        Text = 'The address the gateway calls server-helper at (this mini PC)' }
     @{ Name = 'IXIGO_GATEWAY_URL'; Default = "http://$($Server):8763/ixigoproxy"
        Text = 'The IxiGo gateway, for the events and the demo retry. Empty: none is sent' }
+    @{ Name = 'COMPOSE_PROFILES'; Default = 'live'
+       Text = '"live" adds the weekly jobs (Monday 17:30 restart, Tuesday 04:00 shutdown event). Empty: none' }
 )
 
 Write-Host "Reading the settings on $target ..."

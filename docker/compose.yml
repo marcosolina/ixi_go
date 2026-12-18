@@ -38,6 +38,39 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  # The weekly jobs of the live server, on the mini PC only (COMPOSE_PROFILES=live in .env). BusyBox's crond,
+  # with the host's Docker socket to restart the game container. Times are Italian time (TZ below):
+  # - Monday 17:30, restart cs2-server: CS2, Metamod and CounterStrikeSharp update at every start, and the
+  #   Discord bot announces the server (start_csgo on a Monday);
+  # - Tuesday 04:00, the "shutdown" event: server-helper uploads the last Monday demos, the newest one
+  #   included (it skips the newest otherwise, as the server may still be writing it). Late enough for a
+  #   game night that runs long; the upload filters by the date in the file name, so Tuesday is fine.
+  # The jobs' output goes to this container's log.
+  scheduler:
+    image: docker:29.9.3-cli
+    container_name: cs2-scheduler
+    profiles: [live]
+    restart: unless-stopped
+    environment:
+      TZ: CET-1CEST,M3.5.0,M10.5.0/3
+      EVENT_URL: ${IXIGO_GATEWAY_URL:-http://192.168.1.24:8763/ixigoproxy}/ixigo-event-dispatcher/eventsdispatcher/event
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        # EVENT_URL is filled in now; \$(date) runs when the job does
+        cat > /etc/crontabs/root <<CRON
+        30 17 * * 1 echo "\$$(date) restarting cs2-server" > /proc/1/fd/1; docker restart cs2-server > /proc/1/fd/1 2>&1
+        0 4 * * 2 echo "\$$(date) shutdown event" > /proc/1/fd/1; wget -q -O /dev/null --header 'Content-Type: application/json' --post-data '{"event_name": "shutdown"}' "$$EVENT_URL" > /proc/1/fd/1 2>&1 && echo sent > /proc/1/fd/1
+        CRON
+        echo "Weekly jobs:"; cat /etc/crontabs/root
+        exec crond -f -l 8
+    logging:
+      options:
+        max-size: "1m"
+        max-file: "2"
+
 volumes:
   # CS2 itself (about 60 GB), installed and updated by the container at every start
   cs2-install:
