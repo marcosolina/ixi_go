@@ -43,9 +43,20 @@ echo "mp_defuser_allocation 2" >> $SERVER_FILE
 echo "mp_free_armor 2" >> $SERVER_FILE
 echo "mp_maxrounds 15" >> $SERVER_FILE
 
-cd $CS2_DIR/game 
+# Join password: the SERVER_PASSWORD secret, written to /etc/profile as
+# IXIGO_CSGO_PASSW at provisioning. Passed only when set, so an empty
+# value never reaches the command line.
+PASSWORD_ARGS=()
+if [ -n "$IXIGO_CSGO_PASSW" ]; then
+    PASSWORD_ARGS=(+sv_password "$IXIGO_CSGO_PASSW")
+else
+    echo "WARNING: IXIGO_CSGO_PASSW is empty, the server will not ask for a password"
+fi
+
+cd $CS2_DIR/game
 
 ./cs2.sh -dedicated \
+        "${PASSWORD_ARGS[@]}" \
         -port 27015 \
         -console \
         -usercon \
