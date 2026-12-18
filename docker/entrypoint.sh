@@ -26,13 +26,12 @@ send_event() {
 # Demos. server-helper uploads every Monday demo of the replays folder it has not sent since it started, and
 # keeps that list in memory only: on a server that runs for weeks, each restart would send old nights again.
 # The demos of past days were sent by then (at warm-up and at the "shutdown" event after the game night),
-# so they move to an archive folder in the same volume.
+# so they move to an archive folder in the same volume. The replays folder must exist before the first match
+# is recorded: server-helper fails to list it otherwise.
 REPLAYS="$CS2_DIR/game/csgo/replays"
 ARCHIVE="$CS2_DIR/replays-archive"
-if [ -d "$REPLAYS" ]; then
-    mkdir -p "$ARCHIVE"
-    find "$REPLAYS" -maxdepth 1 -name '*.dem' -mtime +0 -exec mv -t "$ARCHIVE" {} +
-fi
+mkdir -p "$REPLAYS" "$ARCHIVE"
+find "$REPLAYS" -maxdepth 1 -name '*.dem' -mtime +0 -exec mv -t "$ARCHIVE" {} +
 
 # The plugin writes each game event to event.txt in the game's working folder; server-helper reads it
 EVENT_DIR="$CS2_DIR/game/bin/linuxsteamrt64"
