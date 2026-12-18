@@ -1,0 +1,43 @@
+# CS2 dedicated server on the mini PC, with server-helper beside it (see README.md). Settings and secrets are in
+# .env (written by Set-ServerEnv.ps1, never committed).
+name: cs2-server
+
+services:
+  cs2:
+    build:
+      context: .
+      args:
+        # server-helper's jar and Java runtime come from this image (csgo_util's CI pushes it)
+        SERVER_HELPER_IMAGE: ${SERVER_HELPER_IMAGE:-docker-registry.marco.selfip.net/ixigo/server-helper:latest}
+      additional_contexts:
+        # IxigoPlugin's source: csgo_util main on GitHub by default, or a local folder (IXIGO_PLUGIN_SOURCE in .env)
+        plugin_src: ${IXIGO_PLUGIN_SOURCE:-https://github.com/marcosolina/csgo_util.git#main:plugins/IxigoPlugin}
+    image: ixigo/cs2-server
+    container_name: cs2-server
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # server-helper listens on 8084 inside the container (server.port in csgo_props) and is published on
+      # SERVER_HELPER_PORT, which is what it registers in Eureka for the gateway to call
+      EUREKA_INSTANCE_NON_SECURE_PORT: ${SERVER_HELPER_PORT:-8089}
+    ports:
+      - "27015:27015/udp"   # game: the only port to forward on the router
+      - "27015:27015/tcp"   # RCON: LAN only, never forward it on the router
+      - "27020:27020/udp"   # SourceTV
+      - "${SERVER_HELPER_PORT:-8089}:8084/tcp"   # server-helper, called by the IxiGo gateway: LAN only, never forward it
+    # The game gets twice the CPU share of other containers when the host is busy (dem-manager parsing the
+    # demos it uploads during a match, for example)
+    cpu_shares: 2048
+    volumes:
+      - cs2-install:/home/steam/cs2
+    stop_grace_period: 30s
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  # CS2 itself (about 60 GB), installed and updated by the container at every start
+  cs2-install:
