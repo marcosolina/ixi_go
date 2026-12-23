@@ -15,10 +15,10 @@ This is a personal project: write docs, comments and commit messages in English.
 
 | Piece | Local clone | Remote | Role |
 | --- | --- | --- | --- |
-| `ixi_go` (this repo) | `E:\Workspaces\github-marco\ixi_go` | `github.com/marcosolina/ixi_go`, branch `main` | What runs on the game server VM: provisioning, the boot script, the plugin build |
-| `csgo_util` | `E:\Workspaces\github-marco\csgo_util` | `github.com/marcosolina/csgo_util`, branch `main` | The IxiGo services (Spring Boot, React UI, demo parsers), the CS2 plugin `IxigoPlugin` and `IxigoServerHelper`. Its own `CLAUDE.md` is detailed: read it for anything about the services |
+| `ixi_go` (this repo) | `C:\Workspaces\github-marco\ixi_go` | `github.com/marcosolina/ixi_go`, branch `main` | What runs on the game server VM: provisioning, the boot script, the plugin build |
+| `csgo_util` | `C:\Workspaces\github-marco\csgo_util` | `github.com/marcosolina/csgo_util`, branch `main` | The IxiGo services (Spring Boot, React UI, demo parsers), the CS2 plugin `IxigoPlugin` and `IxigoServerHelper`. Its own `CLAUDE.md` is detailed: read it for anything about the services |
 | `pipelines` | `E:\Workspaces\Azure\pipelines` | private Azure DevOps repo, branch `main` | The Azure pipelines that create the fallback VM and delete it after the night, by hand only. Its `CLAUDE.md` holds the private notes, including the live server's |
-| `csgo_props` | `E:\Workspaces\github-marco\csgo_props` | `github.com/marcosolina/csgo_props`, branch `main` | Runtime configuration of every service, served by the Config Server; server-helper's settings are in `ixigo-server-helper/` and `application-azure.yml` |
+| `csgo_props` | `C:\Workspaces\github-marco\csgo_props` | `github.com/marcosolina/csgo_props`, branch `main` | Runtime configuration of every service, served by the Config Server; server-helper's settings are in `ixigo-server-helper/` and `application-azure.yml` |
 | Jenkins job `IxiDeployVm` | not cloned | private backup (see the pipelines `CLAUDE.md`) | The glue between the pipeline and this repo (step 2 below). Jenkins runs in a container on the mini PC |
 
 CS2 is the only game: CSGO can no longer be deployed, and its scripts were removed in December 2026 (they stay in git history). Names that still say "csgo" are not leftovers: `game/csgo` is CS2's own folder, and `STEAM_CSGO_KEY`, `ENV_CSGO_INSTALL_FOLDER`, `IXIGO_CSGO_PASSW`, `CSGO_IP` and the events `start_installing_csgo` and `start_csgo` are contracts with the Jenkins job, server-helper, csgo_props and the event dispatcher, so never rename them here alone.
