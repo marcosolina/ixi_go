@@ -95,6 +95,10 @@ $settings = @(
        Text = 'Eureka address. Empty: server-helper does not start' }
     @{ Name = 'EUREKA_INSTANCE_IP_ADDRESS'; From = @('HOST_ADDRESS'); Default = $Server
        Text = 'The address the gateway calls server-helper at (this mini PC)' }
+    @{ Name = 'IXIGO_SECURITY_KEYS'; Secret = $true; From = @('IXIGO_SECURITY_KEYS')
+       Text = 'The keys the IxiGo services sign their calls with: the same as theirs' }
+    @{ Name = 'IXIGO_SECURITY_MODE'; From = @('IXIGO_SECURITY_MODE'); Default = 'watch'; Pattern = '^(watch|refuse)$'; Rule = 'watch or refuse'
+       Text = 'Whether server-helper refuses calls without a signature, or only notes them' }
     @{ Name = 'IXIGO_GATEWAY_URL'; Default = "http://$($Server):8763/ixigoproxy"
        Text = 'The IxiGo gateway, for the events and the demo retry. Empty: none is sent' }
     @{ Name = 'COMPOSE_PROFILES'; Default = 'live'

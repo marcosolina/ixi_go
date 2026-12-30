@@ -18,11 +18,23 @@ EVENT_FILE=$EVENT_DIR/event.txt
 mkdir -p $EVENT_DIR
 echo "NO" > $EVENT_FILE
 
+# The header our services recognise each other's calls by (csgo_util, docs/security.md): the time and its signature with
+# each key of IXIGO_SECURITY_KEYS, never a key. It holds for five minutes, so each call gets its own.
+signed() {
+    local now key value
+    now=${1:-$(date +%s)}
+    value=$now
+    for key in ${IXIGO_SECURITY_KEYS//,/ }; do
+        value+=".$(printf 'ixigo-service:%s' "$now" | openssl dgst -sha256 -hmac "$key" | awk '{print $NF}')"
+    done
+    echo "X-Ixigo-Signature: $value"
+}
+
 $SERVER_HELPER_SCRIPT start
 
 HOST_IP=$(hostname -I | awk '{print $1}')
 
-curl --location --request POST "https://marco.selfip.net/ixigoproxy/ixigo-event-dispatcher/eventsdispatcher/event" --header 'Content-Type: application/json' --data-raw "{\"event_name\": \"start_installing_csgo\"}"
+curl --location --request POST "https://marco.selfip.net/ixigoproxy/ixigo-event-dispatcher/eventsdispatcher/event" --header "$(signed)" --header 'Content-Type: application/json' --data-raw "{\"event_name\": \"start_installing_csgo\"}"
 
 ${STEAMCMDDIR}/steamcmd.sh +force_install_dir "${CS2_DIR}" \
                                 +login "${ENV_STEAM_USER}" "${ENV_STEAM_PASSW}"\
@@ -31,8 +43,8 @@ ${STEAMCMDDIR}/steamcmd.sh +force_install_dir "${CS2_DIR}" \
 
 ${HOMEDIR}/installMetaModAndPlugin.sh
 
-curl --location --request POST "https://marco.selfip.net/ixigoproxy/ixigo-event-dispatcher/eventsdispatcher/event" --header 'Content-Type: application/json' --data-raw "{\"event_name\": \"start_csgo\"}"
-curl --location --request POST 'https://marco.selfip.net/ixigoproxy/ixigo-dem-manager/demmanager/parse/failed'
+curl --location --request POST "https://marco.selfip.net/ixigoproxy/ixigo-event-dispatcher/eventsdispatcher/event" --header "$(signed)" --header 'Content-Type: application/json' --data-raw "{\"event_name\": \"start_csgo\"}"
+curl --location --request POST "https://marco.selfip.net/ixigoproxy/ixigo-dem-manager/demmanager/parse/failed" --header "$(signed)"
 
 # Game night settings. Valve's file has no newline at its end, so a plain append glued the first
 # setting to its last line ("sv_sellback_enabled 1mp_defuser_allocation 2", which CS2 rejects, so
