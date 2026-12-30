@@ -53,16 +53,15 @@ services:
     restart: unless-stopped
     environment:
       TZ: CET-1CEST,M3.5.0,M10.5.0/3
-      EVENT_URL: ${IXIGO_GATEWAY_URL:-http://192.168.1.24:8763/ixigoproxy}/ixigo-event-dispatcher/eventsdispatcher/event
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
-        # EVENT_URL is filled in now; \$(date) runs when the job does
+        # \$(date) runs when the job does. The event goes out from the game's container, which signs it with its key
         cat > /etc/crontabs/root <<CRON
         30 17 * * 1 echo "\$$(date) restarting cs2-server" > /proc/1/fd/1; docker restart cs2-server > /proc/1/fd/1 2>&1
-        0 4 * * 2 echo "\$$(date) shutdown event" > /proc/1/fd/1; wget -q -O /dev/null --header 'Content-Type: application/json' --post-data '{"event_name": "shutdown"}' "$$EVENT_URL" > /proc/1/fd/1 2>&1 && echo sent > /proc/1/fd/1
+        0 4 * * 2 echo "\$$(date) shutdown event" > /proc/1/fd/1; docker exec cs2-server /home/steam/entrypoint.sh event shutdown > /proc/1/fd/1 2>&1
         CRON
         echo "Weekly jobs:"; cat /etc/crontabs/root
         exec crond -f -l 8

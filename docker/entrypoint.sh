@@ -14,14 +14,32 @@ CS2_DIR=/home/steam/cs2
 STEAMCMD=/home/steam/steamcmd/steamcmd.sh
 HELPER_DIR=/home/steam/server-helper
 
+# The header our services recognise each other's calls by (csgo_util, docs/security.md): the time and its signature with
+# each key of IXIGO_SECURITY_KEYS, never a key. It holds for five minutes, so each call gets its own.
+signed() {
+    local now key value
+    now=${1:-$(date +%s)}
+    value=$now
+    for key in ${IXIGO_SECURITY_KEYS//,/ }; do
+        value+=".$(printf 'ixigo-service:%s' "$now" | openssl dgst -sha256 -hmac "$key" | awk '{print $NF}')"
+    done
+    echo "X-Ixigo-Signature: $value"
+}
+
 # Events and calls to the IxiGo services go through their gateway (IXIGO_GATEWAY_URL in .env, for example
 # http://<mini PC>:8763/ixigoproxy). Empty: none is sent. A failed call never stops the server.
 send_event() {
     [ -n "${IXIGO_GATEWAY_URL:-}" ] || return 0
-    curl -fsS -m 10 -o /dev/null -X POST "$IXIGO_GATEWAY_URL/ixigo-event-dispatcher/eventsdispatcher/event" \
+    curl -fsS -m 10 -o /dev/null -X POST "$IXIGO_GATEWAY_URL/ixigo-event-dispatcher/eventsdispatcher/event" -H "$(signed)" \
         -H 'Content-Type: application/json' --data-raw "{\"event_name\": \"$1\"}" \
         && echo "Event sent: $1" || echo "WARNING: event $1 not sent"
 }
+
+# "entrypoint.sh event <name>", run in the container by the scheduler (compose.yml), sends one event and ends
+if [ "${1:-}" = event ]; then
+    send_event "$2"
+    exit 0
+fi
 
 # Demos. server-helper uploads every Monday demo of the replays folder it has not sent since it started, and
 # keeps that list in memory only: on a server that runs for weeks, each restart would send old nights again.
@@ -163,7 +181,7 @@ ARGS+=(+exec ixigo_passwords.cfg)
 # could not parse before
 send_event start_csgo
 if [ -n "${IXIGO_GATEWAY_URL:-}" ]; then
-    curl -fsS -m 10 -o /dev/null -X POST "$IXIGO_GATEWAY_URL/ixigo-dem-manager/demmanager/parse/failed" \
+    curl -fsS -m 10 -o /dev/null -X POST "$IXIGO_GATEWAY_URL/ixigo-dem-manager/demmanager/parse/failed" -H "$(signed)" \
         || echo "WARNING: dem-manager's retry of the failed demos not started"
 fi
 
