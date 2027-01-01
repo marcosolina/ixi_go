@@ -1,0 +1,2 @@
+# They run in Linux: a Windows checkout must not give them its line endings
+*.sh text eol=lf

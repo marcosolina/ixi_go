@@ -3,16 +3,20 @@
 # 1. moves old demos out of the folder server-helper uploads from, resets event.txt;
 # 2. starts server-helper beside the game, when its settings are in .env;
 # 3. installs or updates CS2 into the volume with SteamCMD (anonymous login, no Steam account needed);
-# 4. installs the newest Metamod and CounterStrikeSharp, plus our IxigoPlugin from the image;
+# 4. installs the newest Metamod and CounterStrikeSharp, plus our IxigoPlugin from the image, and the Quake sounds, unless
+#    the server fell with them;
 # 5. applies the game night settings and the passwords;
 # 6. runs the server inside the screen session "cs2", the console server-helper types commands into
 #    (screen -S cs2 -X stuff), with the console copied to the container's log.
-# The container ends when the server does, and Compose's restart policy starts it again, update included.
+# The container ends when the server does, and Compose's restart policy starts it again, update included. When the server
+# fell with the Quake sounds on, the next start can leave them out (after_the_server).
 set -u
 
 CS2_DIR=/home/steam/cs2
 STEAMCMD=/home/steam/steamcmd/steamcmd.sh
 HELPER_DIR=/home/steam/server-helper
+# How the server fared with the Quake sounds (below)
+SOUNDS_STATE="$CS2_DIR/quake-sounds-state"
 
 # The header our services recognise each other's calls by (csgo_util, docs/security.md): the time and its signature with
 # each key of IXIGO_SECURITY_KEYS, never a key. It holds for five minutes, so each call gets its own.
@@ -35,11 +39,23 @@ send_event() {
         && echo "Event sent: $1" || echo "WARNING: event $1 not sent"
 }
 
+# A message to the group's Telegram, sent by the notification service on Mondays only. Title and text without quotes.
+send_telegram() {
+    [ -n "${IXIGO_GATEWAY_URL:-}" ] || return 0
+    curl -fsS -m 10 -o /dev/null -X POST "$IXIGO_GATEWAY_URL/ixigo-notification/notification/telegram" -H "$(signed)" \
+        -H 'Content-Type: application/json' --data-raw "{\"title\": \"$1\", \"message\": \"$2\"}" \
+        && echo "Telegram told" || { echo "WARNING: Telegram not told"; return 1; }
+}
+
 # "entrypoint.sh event <name>", run in the container by the scheduler (compose.yml), sends one event and ends
 if [ "${1:-}" = event ]; then
     send_event "$2"
     exit 0
 fi
+
+# Stopped or restarted by somebody before the server runs: as when it does (after_the_server). Bash gets to it when the
+# command it is waiting for has ended.
+trap 'rm -f "$SOUNDS_STATE"; echo "Stopped while starting, as asked"; exit 143' TERM INT
 
 # Demos. server-helper uploads every Monday demo of the replays folder it has not sent since it started, and
 # keeps that list in memory only: on a server that runs for weeks, each restart would send old nights again.
@@ -82,7 +98,9 @@ start_server_helper
 update_cs2() {
     local attempt
     for attempt in 1 2 3; do
-        "$STEAMCMD" +force_install_dir "$CS2_DIR" +login anonymous +app_update 730 +quit && return 0
+        # Waited for from here and not run in the foreground, or a stop would only be heard once SteamCMD has ended
+        "$STEAMCMD" +force_install_dir "$CS2_DIR" +login anonymous +app_update 730 +quit &
+        wait $! && return 0
         echo "SteamCMD failed (attempt $attempt of 3)"
         sleep 10
     done
@@ -122,6 +140,71 @@ install_addons() {
 if ! install_addons; then
     echo "WARNING: add-ons not updated, the ones already installed (if any) stay"
 fi
+
+# The Quake sounds (README.md, "The Quake sounds"): MultiAddonManager, a native add-on that has the players download the
+# pack, and cs2-quake-sounds from the image, which plays them. MultiAddonManager has to be built anew for most CS2
+# updates, and until it is it can bring the server down, so a game night must do without them: SOUNDS_STATE says how the
+# server fared with them since somebody last restarted it.
+#   (no file)       it did not fall
+#   fell            it fell once, more than five minutes after a start
+#   left-out        they are left out, and Telegram does not know yet
+#   left-out-told   they are left out, and Telegram knows
+ADDONS="$CS2_DIR/game/csgo/addons"
+SOUNDS_ON=no
+
+install_sounds() {
+    local tmp url quake="$ADDONS/counterstrikesharp"
+    # Its .vdf is what makes Metamod load it; a copy stays beside it for a start without a download
+    local vdf=metamod/multiaddonmanager.vdf copy=multiaddonmanager/multiaddonmanager.vdf
+    tmp=$(mktemp -d)
+    # steamrt3: the build for a system as old as this image
+    url=$(curl -fsSL https://api.github.com/repos/Source2ZE/MultiAddonManager/releases/latest \
+            | grep -o -E '"browser_download_url": *"[^"]*steamrt3[^"]*\.tar\.gz"' | head -1 | cut -d'"' -f4)
+    if [ -n "$url" ] && curl -fsSL -o "$tmp/mam.tar.gz" "$url" && tar -xzf "$tmp/mam.tar.gz" -C "$tmp" \
+            && [ -f "$tmp/addons/$vdf" ] && [ -f "$tmp/addons/multiaddonmanager/bin/multiaddonmanager.so" ]; then
+        cp -r "$tmp/addons" "$CS2_DIR/game/csgo/"
+        cp "$ADDONS/$vdf" "$ADDONS/$copy"
+        echo "Installed $(basename "$url")"
+    elif [ -f "$ADDONS/$copy" ]; then
+        cp "$ADDONS/$copy" "$ADDONS/$vdf"
+        echo "WARNING: MultiAddonManager download failed, the one already installed stays"
+    else
+        echo "WARNING: MultiAddonManager download failed and none is installed: no Quake sounds"
+        rm -rf "$tmp"
+        return 1
+    fi
+    rm -rf "$tmp"
+    mkdir -p "$CS2_DIR/game/csgo/cfg/multiaddonmanager" "$quake/plugins"
+    cp /opt/quake-sounds/multiaddonmanager.cfg "$CS2_DIR/game/csgo/cfg/multiaddonmanager/"
+    rm -rf "$quake/plugins/QuakeSounds"
+    cp -r /opt/quake-sounds/QuakeSounds "$quake/plugins/"
+    python3 /opt/quake-sounds/merge-settings.py /opt/quake-sounds/QuakeSounds.json "$quake/configs/plugins/QuakeSounds/QuakeSounds.json"
+}
+
+# The settings stay, with the players' choices in them
+remove_sounds() {
+    rm -rf "$ADDONS/metamod/multiaddonmanager.vdf" "$ADDONS/counterstrikesharp/plugins/QuakeSounds"
+}
+
+wanted=${QUAKE_SOUNDS:-on}
+case "${wanted,,}/$(cat "$SOUNDS_STATE" 2>/dev/null)" in
+    off/* | no/* | false/* | 0/*)
+        echo "Quake sounds: off (QUAKE_SOUNDS)"
+        remove_sounds
+        ;;
+    */left-out*)
+        echo "WARNING: the server fell with the Quake sounds on, so it starts without them until its next restart"
+        remove_sounds
+        # Once, however often the server starts again
+        if [ "$(cat "$SOUNDS_STATE")" = left-out ] \
+                && send_telegram "CS2 server" "The server fell with the Quake sounds on, so it is back without them. The next weekly restart tries them again."; then
+            echo left-out-told > "$SOUNDS_STATE"
+        fi
+        ;;
+    *)
+        if install_sounds; then SOUNDS_ON=yes; else remove_sounds; fi
+        ;;
+esac
 
 # Metamod is loaded through a search path in gameinfo.gi, right after Game_LowViolence. A CS2 update can
 # rewrite the file, so the line is checked at every start.
@@ -193,6 +276,43 @@ CONSOLE_LOG=/tmp/cs2-console.log
 : > "$CONSOLE_LOG"
 # The Game Server Login Token is still on the command line, so sed masks it in docker logs.
 tail -n 0 -F "$CONSOLE_LOG" | sed -u -E 's/(\+sv_setsteamaccount )[^ ]+/\1<protected>/g' &
-# -D -m: a new detached session, without forking, so screen stays the container's main process and the
-# container ends when the server does.
-exec screen -D -m -S cs2 -L -Logfile "$CONSOLE_LOG" ./cs2.sh "${ARGS[@]}"
+
+# Said when the server is gone. Stopped or restarted by somebody (docker stop, the weekly restart): what happened before
+# counts no more, and the next start has the sounds again. Fallen with the sounds on: they are left out when that was
+# within five minutes of its start, or when it is the second time in six hours: an empty server sleeps, so an add-on can
+# also bring it down when the first player joins, hours after the start.
+after_the_server() {
+    if [ "$STOPPING" = yes ]; then
+        rm -f "$SOUNDS_STATE"
+        echo "CS2 stopped, as asked"
+        return
+    fi
+    echo "WARNING: CS2 ended by itself (code $1) after $2 seconds"
+    [ "$SOUNDS_ON" = yes ] || return
+    if [ "$2" -lt 300 ] || { [ "$(cat "$SOUNDS_STATE" 2>/dev/null)" = fell ] && [ -n "$(find "$SOUNDS_STATE" -mmin -360)" ]; }; then
+        echo left-out > "$SOUNDS_STATE"
+        echo "The next start leaves the Quake sounds out"
+    else
+        echo fell > "$SOUNDS_STATE"
+    fi
+}
+
+# -D -m: a new detached session, without forking, so this script knows when the server ends, and ends with it. It is the
+# container's main process, the one docker stop asks: screen gets the request passed on, and the server ends with it.
+# screen's own code says nothing of the game's, which goes through a file.
+STOPPING=no
+started=$SECONDS
+GAME_CODE=/tmp/cs2-code
+rm -f "$GAME_CODE"
+screen -D -m -S cs2 -L -Logfile "$CONSOLE_LOG" bash -c '"$@"; echo $? > /tmp/cs2-code' cs2 ./cs2.sh "${ARGS[@]}" &
+screen_pid=$!
+trap 'STOPPING=yes; kill -TERM "$screen_pid" 2>/dev/null' TERM INT
+wait "$screen_pid"
+# A signal ends the wait before the server has ended
+while kill -0 "$screen_pid" 2>/dev/null; do wait "$screen_pid"; done
+lived=$((SECONDS - started))
+code=$(cat "$GAME_CODE" 2>/dev/null)
+# The game's last words, which say why it fell, on their way to the container's log
+[ "$STOPPING" = yes ] || sleep 2
+after_the_server "${code:-unknown}" "$lived"
+exit "${code:-1}"
