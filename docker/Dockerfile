@@ -57,6 +57,10 @@ RUN unzip -q /tmp/quake.zip -d /opt/quake-sounds && rm /tmp/quake.zip \
  && sed -i 's/\r$//' /opt/quake-sounds/multiaddonmanager.cfg \
  && chmod -R a+rX /opt/quake-sounds
 
+# The map group of the vote for the next map (README.md)
+COPY map-group.py /opt/map-group.py
+RUN chmod a+r /opt/map-group.py
+
 # server-helper and the Java runtime it was built for
 COPY --from=server-helper /opt/java/openjdk /opt/java/openjdk
 COPY --from=server-helper /app/app.jar /opt/server-helper/app.jar
