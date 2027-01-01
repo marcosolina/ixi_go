@@ -176,6 +176,10 @@ install_sounds() {
     rm -rf "$tmp"
     mkdir -p "$CS2_DIR/game/csgo/cfg/multiaddonmanager" "$quake/plugins"
     cp /opt/quake-sounds/multiaddonmanager.cfg "$CS2_DIR/game/csgo/cfg/multiaddonmanager/"
+    # A Workshop item that cannot be had would have the server load its map again without end. Waited for as SteamCMD is above
+    python3 /opt/quake-sounds/packs.py "$CS2_DIR/game/csgo/cfg/multiaddonmanager/multiaddonmanager.cfg" \
+        "$CS2_DIR/game/bin/linuxsteamrt64/steamapps/workshop" "$STEAMCMD" &
+    wait $! || echo "WARNING: the Workshop items were not checked"
     rm -rf "$quake/plugins/QuakeSounds"
     cp -r /opt/quake-sounds/QuakeSounds "$quake/plugins/"
     python3 /opt/quake-sounds/merge-settings.py /opt/quake-sounds/QuakeSounds.json "$quake/configs/plugins/QuakeSounds/QuakeSounds.json"
@@ -213,6 +217,15 @@ if ! grep -q "csgo/addons/metamod" "$GAMEINFO"; then
     sed -i -e '/Game_LowViolence/a\			Game	csgo/addons/metamod' "$GAMEINFO"
 fi
 
+# The vote for the next map (README.md): our own map group, from the list the installed IxigoPlugin goes by. Without it the
+# server starts with Valve's group, as it always did, and the plugin leaves the vote to the game.
+MAP_GROUP=mg_active
+if python3 /opt/map-group.py "$ADDONS/counterstrikesharp/plugins/IxigoPlugin/maps.json" "$CS2_DIR/game/csgo/gamemodes_server.txt"; then
+    MAP_GROUP=mg_ixigo
+else
+    echo "WARNING: no map group of ours, the vote for the next map has Valve's"
+fi
+
 # Game night settings, as on the Azure VM (Scripts/jenkins/startCs2ServerAzure.sh). Valve's file has no
 # newline at its end, so a plain append glues the first setting to its last line ("sv_sellback_enabled
 # 1mp_defuser_allocation 2", which CS2 rejects): remove our settings wherever they are, glued copies
@@ -224,7 +237,7 @@ printf '%s\n' "mp_defuser_allocation 2" "mp_free_armor 2" "mp_maxrounds 15" >> "
 
 # +ip 0.0.0.0: in a container CS2 must listen on every address, or RCON refuses connections
 ARGS=(-dedicated -port 27015 -console -usercon -secure +ip 0.0.0.0
-      +game_type 0 +game_mode 1 +mapgroup mg_active +map de_inferno
+      +game_type 0 +game_mode 1 +mapgroup "$MAP_GROUP" +map de_inferno
       +tv_enable 1 +tv_autorecord 1 +mp_maxrounds 15 +mp_free_armor 2)
 
 # Settings from .env (see .env.example), each passed only when set

@@ -13,7 +13,7 @@ The Azure VM path (`Scripts/jenkins/`, the pipelines repo) stays as a manual fal
 - `entrypoint.sh`, at every start, in the order of the VM's boot script:
   1. moves the demos of past days from `game/csgo/replays` to `replays-archive` in the volume (server-helper remembers what it uploaded only until it restarts, and they were uploaded by then), and resets `event.txt`;
   2. starts server-helper in the background when `.env` has the Config Server and Eureka addresses (restarted after 30 seconds if it stops; its output goes to the container's log with the prefix `[server-helper]`);
-  3. sends the event `start_installing_csgo`, installs or updates CS2 (app 730, anonymous login) into the volume `cs2-install`, installs the newest Metamod 2.0 and CounterStrikeSharp with its .NET runtime plus the plugin from the image (keeping the installed ones when a download fails), then the Quake sounds unless the server fell with them (below), and adds Metamod's line to `gameinfo.gi` when a CS2 update removed it;
+  3. sends the event `start_installing_csgo`, installs or updates CS2 (app 730, anonymous login) into the volume `cs2-install`, installs the newest Metamod 2.0 and CounterStrikeSharp with its .NET runtime plus the plugin from the image (keeping the installed ones when a download fails), then the Quake sounds and the vote's pictures unless the server fell with them (below), makes the map group of the vote, and adds Metamod's line to `gameinfo.gi` when a CS2 update removed it;
   4. applies the game night settings (`mp_defuser_allocation 2`, `mp_free_armor 2`, `mp_maxrounds 15`, as on the VM) and writes the passwords (below);
   5. sends `start_csgo` (on a Monday the Discord bot then announces the server) and asks dem-manager to retry the demos it failed to parse;
   6. runs the server inside the `screen` session `cs2`, the console server-helper types into, with the console copied to the container's log.
@@ -28,7 +28,7 @@ The Azure VM path (`Scripts/jenkins/`, the pipelines repo) stays as a manual fal
 - `compose.windows.yml`: an override for Docker Desktop on a Windows PC, putting the install in a folder of a Windows drive (`CS2_INSTALL_FOLDER`, by default `E:/ixigo-local/cs2-install`) when Docker Desktop's own disk has no room. Leave server-helper's settings and `COMPOSE_PROFILES` out of that `.env`: a second server-helper would register in Eureka beside the live one.
 - `.env` (never committed): written by `Set-ServerEnv.ps1`, see below; `.env.example` lists every setting.
 
-- `quake-sounds/`: the settings of the Quake sounds; `test/quake-sounds.test.sh`: their tests, run in the image (the command is at its top).
+- `quake-sounds/`: the settings of the Quake sounds and of the Workshop items the players get; `map-group.py`: the map group of the vote; `test/`: the tests of both, run in the image (the command is at the top of each).
 
 The install takes about 71 GB in Docker's data folder (or the folder of `compose.windows.yml`).
 
@@ -53,6 +53,18 @@ What is not plain from that file:
 **When they bring the server down.** MultiAddonManager has to be built again for most CS2 updates, usually within a day, and until then it can crash the server as it starts. The entrypoint therefore leaves both add-ons out of the next start when the server fell within five minutes of a start, or for the second time in six hours, with the sounds on. The second rule is for an add-on that fails when the first player joins, which can be hours after the start: an empty server sleeps. It says so in the container's log and, on a Monday, on Telegram. They come back with the next restart somebody asks for, the weekly one included, and with one of the mini PC or of Docker itself. It cannot tell why the server fell: a fall of CS2 itself counts, and so does `quit` typed in its console. What it remembers is in the file `quake-sounds-state` of the volume. To bring them back at once: `docker restart cs2-server`. To turn them off for good: `QUAKE_SOUNDS=off` in `.env`, then `docker compose up -d`. That is also the way out when they do harm without the server falling, which this guard cannot see: a server that hangs, or players who cannot join.
 
 Never change `sv_lan` on a running server: CS2 falls at the next change of map, with or without add-ons (2026-12-31).
+
+## The vote for the next map
+
+At the end of a match the game's own "Vote for the next map" offers ten of our maps, those of the site's CS2 server page, in rotation (csgo_util, iteration 25, ADR-013). Three pieces:
+
+- **The map group.** At every start `map-group.py` makes `game/csgo/gamemodes_server.txt`, with the group `mg_ixigo`, from the `maps.json` that IxigoPlugin brings, and the server starts with `+mapgroup mg_ixigo`. Without a good list it starts with Valve's group, and says so in the log. The maps are never changed here: csgo_util's `tools/maps` writes the list, and building the image again brings it.
+- **The plugin** chooses the ten and loads a Workshop map that won. What was offered and played is in `game/csgo/addons/counterstrikesharp/configs/plugins/IxigoPlugin/map-rotation.json`. The log has `Map vote:` with the ten maps, then the winner.
+- **The pictures on the tiles** are our Workshop item 3868202616 (3.3 MB, unlisted). MultiAddonManager has each player's game download it: the game asks them once. It is in `mm_client_extra_addons`, for the players alone, so the server does not need it and the demos do not name it.
+
+The vote does not need the pictures: with `QUAKE_SOUNDS=off`, or when MultiAddonManager was left out after a fall, the tiles have their names only.
+
+**A Workshop item that cannot be had.** When the server cannot download an item of `mm_extra_addons`, MultiAddonManager loads the map again, and on a Workshop map it does so without end, every two seconds (2027-01-01, with an item Steam had not approved yet). So at every start `quake-sounds/packs.py` leaves out an item that is neither on the server nor to be had, and one for the players alone that is not to be had, with a warning in the log. It has SteamCMD download the item as a stranger, which takes some 15 seconds: Steam's public item details say "not found" of an unlisted item, as of one that is not there. Steam's moderators approve each new item and each new version of one; until then only its owner gets it.
 
 ## Settings: Set-ServerEnv.ps1
 
