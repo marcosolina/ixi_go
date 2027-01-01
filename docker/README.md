@@ -13,10 +13,12 @@ The Azure VM path (`Scripts/jenkins/`, the pipelines repo) stays as a manual fal
 - `entrypoint.sh`, at every start, in the order of the VM's boot script:
   1. moves the demos of past days from `game/csgo/replays` to `replays-archive` in the volume (server-helper remembers what it uploaded only until it restarts, and they were uploaded by then), and resets `event.txt`;
   2. starts server-helper in the background when `.env` has the Config Server and Eureka addresses (restarted after 30 seconds if it stops; its output goes to the container's log with the prefix `[server-helper]`);
-  3. sends the event `start_installing_csgo`, installs or updates CS2 (app 730, anonymous login) into the volume `cs2-install`, installs the newest Metamod 2.0 and CounterStrikeSharp with its .NET runtime plus the plugin from the image (keeping the installed ones when a download fails), and adds Metamod's line to `gameinfo.gi` when a CS2 update removed it;
+  3. sends the event `start_installing_csgo`, installs or updates CS2 (app 730, anonymous login) into the volume `cs2-install`, installs the newest Metamod 2.0 and CounterStrikeSharp with its .NET runtime plus the plugin from the image (keeping the installed ones when a download fails), then the Quake sounds unless the server fell with them (below), and adds Metamod's line to `gameinfo.gi` when a CS2 update removed it;
   4. applies the game night settings (`mp_defuser_allocation 2`, `mp_free_armor 2`, `mp_maxrounds 15`, as on the VM) and writes the passwords (below);
   5. sends `start_csgo` (on a Monday the Discord bot then announces the server) and asks dem-manager to retry the demos it failed to parse;
   6. runs the server inside the `screen` session `cs2`, the console server-helper types into, with the console copied to the container's log.
+
+  When the server ends, the script ends too and Docker starts the container again; before that it notes whether somebody asked for it (`docker stop`, `docker restart`) or the server fell.
 
   Restarting the container therefore also updates CS2 and its add-ons. Events and calls go through the IxiGo gateway on the LAN (`IXIGO_GATEWAY_URL`), each signed with the keys of `IXIGO_SECURITY_KEYS` (csgo_util, `docs/security.md`); a failed call never stops the server.
 - Passwords: the entrypoint writes the join and RCON passwords into `game/csgo/cfg/ixigo_passwords.cfg`, readable by its owner only, and the command line only says `+exec ixigo_passwords.cfg`, because whatever is on the command line shows in every process listing and in CounterStrikeSharp's log, which prints the whole command line at start. The file is read once at start, so `rcon_password` is set only once (CS2 closes every RCON connection when it is set again). A password left empty is not set, an RCON password equal to the join password is refused, and so is a password holding a quote, a semicolon or a line break. The token is still on the command line, so the container's log masks it.
@@ -26,7 +28,31 @@ The Azure VM path (`Scripts/jenkins/`, the pipelines repo) stays as a manual fal
 - `compose.windows.yml`: an override for Docker Desktop on a Windows PC, putting the install in a folder of a Windows drive (`CS2_INSTALL_FOLDER`, by default `E:/ixigo-local/cs2-install`) when Docker Desktop's own disk has no room. Leave server-helper's settings and `COMPOSE_PROFILES` out of that `.env`: a second server-helper would register in Eureka beside the live one.
 - `.env` (never committed): written by `Set-ServerEnv.ps1`, see below; `.env.example` lists every setting.
 
+- `quake-sounds/`: the settings of the Quake sounds; `test/quake-sounds.test.sh`: their tests, run in the image (the command is at its top).
+
 The install takes about 71 GB in Docker's data folder (or the folder of `compose.windows.yml`).
+
+## The Quake sounds
+
+"First Blood", "Headshot", "Godlike", as in the CSGO days (csgo_util, iteration 24, ADR-012). CS2 plays only sounds that are on the player's own PC, so two add-ons share the work:
+
+- [MultiAddonManager](https://github.com/Source2ZE/MultiAddonManager), for Metamod, has every player's game download the pack of sounds, the Workshop item 3461824328 (8 MB, once), when they join. The newest release is installed at every start, like Metamod's own.
+- [cs2-quake-sounds](https://github.com/Kandru/cs2-quake-sounds), for CounterStrikeSharp, says which sound plays when. The image has a fixed release of it, checked by its SHA-256.
+
+No sound file is in this repository or in the image. `quake-sounds/QuakeSounds.json` says what plays when: change it there and build the image again, because every start puts it over the server's own copy (`game/csgo/addons/counterstrikesharp/configs/plugins/QuakeSounds/QuakeSounds.json`). Only its `data` part is taken from the server: the plugin saves there who turned the sounds off with `!qs`.
+
+What is not plain from that file:
+
+- **The sounds are named as files** (`sounds/cs2/quakesounds/...vsnd`), not as the pack's sound events: those are heard only near the killer, and tell where the killer is. Files play for everybody at full volume, and `_volume` has no effect on them.
+- **The count of kills starts again at each round** (`reset_kills_on_round_start`). With `false` it goes on until the player dies, but First Blood is then heard once a map.
+- **One sound a kill:** a streak's first, then the special ones (First Blood, the knife, a headshot), then a weapon's. A teammate killed by somebody whose count stands on a streak repeats the streak's sound instead of Teamkiller: rare, and the plugin's own rule.
+- **The pack's Last Man Standing is left out on purpose:** the plugin plays it to the team of the last one alive in place of the kill's own sound, so everybody else hears nothing for that kill, and with three a side that is nearly half of them.
+- **`selfkill` names a file that does not exist,** so that a suicide is silent: without that line the plugin announces it as a teamkill.
+- The bomb's countdown of the pack is left out on purpose: it would tell everybody the exact second.
+
+**When they bring the server down.** MultiAddonManager has to be built again for most CS2 updates, usually within a day, and until then it can crash the server as it starts. The entrypoint therefore leaves both add-ons out of the next start when the server fell within five minutes of a start, or for the second time in six hours, with the sounds on. The second rule is for an add-on that fails when the first player joins, which can be hours after the start: an empty server sleeps. It says so in the container's log and, on a Monday, on Telegram. They come back with the next restart somebody asks for, the weekly one included, and with one of the mini PC or of Docker itself. It cannot tell why the server fell: a fall of CS2 itself counts, and so does `quit` typed in its console. What it remembers is in the file `quake-sounds-state` of the volume. To bring them back at once: `docker restart cs2-server`. To turn them off for good: `QUAKE_SOUNDS=off` in `.env`, then `docker compose up -d`. That is also the way out when they do harm without the server falling, which this guard cannot see: a server that hangs, or players who cannot join.
+
+Never change `sv_lan` on a running server: CS2 falls at the next change of map, with or without add-ons (2026-12-31).
 
 ## Settings: Set-ServerEnv.ps1
 

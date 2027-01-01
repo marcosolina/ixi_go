@@ -3,7 +3,7 @@
 #
 # The game is not in the image: entrypoint.sh installs or updates CS2 at every start into the volume
 # mounted at /home/steam/cs2, so restarting the container also updates the server. Metamod and
-# CounterStrikeSharp are fetched at every start too; our IxigoPlugin is built here.
+# CounterStrikeSharp are fetched at every start too; our IxigoPlugin is built here, and the Quake sounds' plugin copied in.
 
 # server-helper's image, built and pushed by csgo_util's CI with the rest of the IxiGo services: its jar and
 # its Java runtime are copied below. Pulling it needs a login to that registry (the mini PC has one).
@@ -35,9 +35,9 @@ ENV DEBIAN_FRONTEND=noninteractive \
 # lib32gcc-s1 and lib32stdc++6: SteamCMD is a 32-bit program. screen: the console server-helper types into.
 # unzip: CounterStrikeSharp's package. libicu70: the .NET runtime bundled with CounterStrikeSharp stops the
 # whole server without ICU (on the Azure VM the .NET SDK package brings it). The en_US.UTF-8 locale: CS2 asks
-# for it, and falls back to ASCII.
+# for it, and falls back to ASCII. python3: quake-sounds/merge-settings.py.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl lib32gcc-s1 lib32stdc++6 libicu70 locales screen unzip \
+ && apt-get install -y --no-install-recommends ca-certificates curl lib32gcc-s1 lib32stdc++6 libicu70 locales python3 screen unzip \
  && locale-gen en_US.UTF-8 \
  && rm -rf /var/lib/apt/lists/*
 
@@ -46,6 +46,16 @@ RUN useradd --create-home --uid 1000 --shell /bin/bash steam
 
 # The plugin, copied into the game's add-ons at every start
 COPY --from=plugin /out /opt/ixigo-plugin
+
+# The Quake sounds (README.md): the plugin that plays them, a fixed release checked by its SHA-256 because our settings are
+# written for it, and those settings. No sound is in here: the players get them from the Steam Workshop.
+ADD --checksum=sha256:beedaba337f589848cc4747292b6f342a7aff3e405cb37a9fdb575c65fda98ba \
+    https://github.com/Kandru/cs2-quake-sounds/releases/download/26.08.1/cs2-quake-sounds-release-26.08.1.zip /tmp/quake.zip
+COPY quake-sounds /opt/quake-sounds
+# The .cfg may come from a Windows checkout with CRLF line endings
+RUN unzip -q /tmp/quake.zip -d /opt/quake-sounds && rm /tmp/quake.zip \
+ && sed -i 's/\r$//' /opt/quake-sounds/multiaddonmanager.cfg \
+ && chmod -R a+rX /opt/quake-sounds
 
 # server-helper and the Java runtime it was built for
 COPY --from=server-helper /opt/java/openjdk /opt/java/openjdk
